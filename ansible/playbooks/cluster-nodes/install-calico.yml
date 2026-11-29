@@ -20,9 +20,67 @@
 
 - name: Install Calico
   hosts: control_plane
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+
 
   tasks:
     - name: Install helm
       ansible.builtin.command: dnf install -y helm
       args:
         creates: /usr/bin/helm
+
+    - name: Create folder for Calico manifest
+      ansible.builtin.file:
+        path: /root/calico
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Render Calico CRDs from the chart
+      ansible.builtin.command:
+        argv:
+          - helm
+          - template
+          - calico-crds
+          - projectcalico.org.v3
+          - --repo
+          - https://docs.tigera.io/calico/charts
+          - --version
+          - "{{ calico_version }}"
+          - --api-versions
+          - admissionregistration.k8s.io/v1/MutatingAdmissionPolicy
+      register: calico_crds
+      changed_when: false
+
+    - name: Save rendered Calico CRDs
+      ansible.builtin.copy:
+        content: "{{ calico_crds.stdout }}"
+        dest: /root/calico/calico-crds.yaml
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Check whether Calico CRDs need applying
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - diff
+          - --server-side
+          - -f
+          - /root/calico/calico-crds.yaml
+      register: calico_crds_diff
+      changed_when: false
+      failed_when: calico_crds_diff.rc > 1
+
+    - name: Apply Calico CRDs
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - apply
+          - --server-side
+          - -f
+          - /root/calico/calico-crds.yaml
+      when: calico_crds_diff.rc == 1
+      changed_when: true
