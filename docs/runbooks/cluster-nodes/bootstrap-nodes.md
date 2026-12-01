@@ -159,3 +159,54 @@ Lesson: if pods get `10.85.x.x` or `127.0.0.1` addresses, check `/etc/cni/net.d/
 - [kubeadm reset](https://k8s.io/docs/reference/setup-tools/kubeadm/kubeadm-reset/): what reset removes and what it leaves behind
 - [CRI-O CNI README](https://github.com/cri-o/cri-o/blob/main/contrib/cni/README.md): how CRI-O picks a CNI config file from `/etc/cni/net.d/`
 - [Kubernetes on Fedora](https://computingforgeeks.com/kubernetes-on-fedora/): `policy.json` error on Fedora 45 with CRI-O 1.36, and copying the containers-common defaults to `/etc/containers/`
+
+# Joining worker nodes
+
+How to join worker nodes to the cluster, check that they joined correctly,
+and remove them again.
+
+## Before you start
+
+- The control plane (cp1) is up and `Ready`, and Calico is installed.
+- The workers have been prepared by the node playbooks
+  (kernel prerequisites, CRI-O and Kubernetes packages).
+- The workers are in the `workers` group in the inventory,
+  and cp1 is in the `control_plane` group.
+- Each worker can reach the API server:
+  `curl -k https://control-plane:6443/livez` should print `ok`.
+
+## Join the workers
+
+From the repo root on the control machine:
+
+```bash
+ansible-playbook ansible/playbooks/cluster-nodes/join-workers.yml
+```
+
+The playbook:
+
+1. Asks cp1 which nodes are already in the cluster, and skips those workers.
+2. Stops with an error if a worker has `/etc/kubernetes/kubelet.conf`
+   but is not in the cluster (see "Manual clean-up").
+3. Creates a join token on cp1, only if at least one worker needs to join.
+   The token expires after 15 minutes and never appears in the output (`no_log`).
+4. Runs `kubeadm join` on each worker that needs it.
+5. Adds the `node-role.kubernetes.io/worker` label to every worker.
+6. Waits until all nodes are `Ready`.
+
+Running it again is safe: when all workers are already in the cluster,
+it creates no token and reports `changed=0`.
+
+### If the join fails
+
+The join task uses `no_log`, so Ansible hides the error.
+To see it, join that worker by hand:
+
+```bash
+# On cp1
+sudo kubeadm token create --print-join-command --ttl 15m
+
+# On the worker: paste the printed command, with sudo in front
+```
+
+Never paste the real token into notes, tickets or chat.
