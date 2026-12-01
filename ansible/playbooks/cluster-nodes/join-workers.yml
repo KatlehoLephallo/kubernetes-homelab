@@ -7,6 +7,8 @@
   vars:
     cp_host: "{{ groups['control_plane'][0] }}"
     kubectl: kubectl --kubeconfig /etc/kubernetes/admin.conf
+    workers_to_join: "{{ ansible_play_hosts | difference(cluster_nodes.stdout_lines) }}"
+    needs_join: "{{ inventory_hostname in workers_to_join }}"
 
   tasks:
     - name: Get the names of nodes already in the cluster
@@ -14,4 +16,47 @@
       delegate_to: "{{ cp_host }}"
       run_once: true
       register: cluster_nodes
+      changed_when: false
+
+    - name: Check for an existing kubelet.conf
+      ansible.builtin.stat:
+        path: /etc/kubernetes/kubelet.conf
+      register: kubelet_conf
+
+    - name: Stop of the worker has joined before but is not in the cluster
+      ansible.builtin.fail:
+        msg: >-
+          {{ inventory_hostname }} has /etc/kubernetes/kubelet.conf but is not in the cluster.
+          It was probably removed with 'kubectl delete node' without being reset.
+          Clean it up first then run this playbook again.
+      when: needs_join and kubelet_conf.stat.exists
+
+    - name: Create a join command on the control plane
+      ansible.builtin.command: kubeadm token create --print-join-command --ttl 15m
+      delegate_to: "{{ cp_host }}"
+      run_once: true
+      register: join_command
+      when: workers_to_join | length > 0
+      changed_when: true
+
+    - name: Join the worker to cluster
+      ansible.builtin.command:
+        cmd: "{{ join_command.stdout }}"
+        creates: /etc/kubernetes/kubelet.conf
+      no_log: true
+      when: needs_join
+
+    - name: Label the worker
+      ansible.builtin.command: "{{ kubectl }} label node {{ inventory_hostname }} node-role.kubernetes.io/worker="
+      delegate_to: "{{ cp_host }}"
+      register: label_result
+      changed_when: "'not labeled' not in label_result.stdout"
+      retries: 6
+      delay: 5
+      until: label_result.rc == 0
+
+    - name: Wait until all nodes are Ready
+      ansible.builtin.command: "{{ kubectl }} wait --for=condition=Ready nodes --all --timeout=300s"
+      delegate_to: "{{ cp_host }}"
+      run_once: true
       changed_when: false
