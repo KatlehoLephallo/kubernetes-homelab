@@ -1,88 +1,110 @@
-# kubernetes-homelab
-Building a kubernetes cluster using kubeadm. One control plane and two workers across two KVM hosts, built with kubeadm and provisioned with Ansible
+# Kubernetes Homelab
 
-## Running the Ansible playbooks
+This repo contains the configuration and documentation for my Kubernetes homelab: two mini PCs running KVM, three virtual machines, and a cluster built with kubeadm. Everything is provisioned with Ansible.
 
-### Requirements
+## Why I built this
 
-- A macOS or Linux control machine
-- Ansible and ansible-lint:
+I work in Linux operations, and before that I spent time supporting developers on Kubernetes and OpenShift. I've worked with clusters day to day, but I wanted to understand what's underneath them: how the nodes are prepared, how the control plane starts, and how pods get their network.
 
-  ```bash
-  brew install ansible ansible-lint
-  ```
+So I'm building a cluster from scratch, on my own hardware. The homelab is where I can build things, break them, and rebuild them without worrying about anyone else's systems.
 
-  Tested with ansible-core 2.21.5 (Ansible 14.5.0) and ansible-lint 26.10.1.
-- Two KVM hosts, `kvm1` and `kvm2`, reachable on the LAN. Addresses are in the
-  [network plan](<docs/network.md>).
+## Principles
 
-### One-time host bootstrap (manual)
+- Where it makes sense, I choose the tools I use at work, so the homelab makes me a better engineer there too.
+- Everything running in the cluster will be deployed through GitOps.
+- I aim to follow best practices in Ansible, deployment and security.
+- The goal is that the whole lab can be rebuilt from this repo, with no hand steps.
 
-Before Ansible can manage the hosts, each one needs:
+## Hardware
 
-1. An `ansible` user with your SSH public key in `authorized_keys`
-2. Passwordless sudo for that user (`/etc/sudoers.d/ansible`)
+Two mini PCs, both running Fedora with KVM and libvirt.
 
-Full steps: [host bootstrap runbook](<docs/runbooks/host-bootstrap.md>).
+| Host | CPU | Memory | Disk | Role |
+|---|---|---|---|---|
+| kvm1 | AMD Ryzen AI 9 HX 370 (24 threads) | 32 GB | ~1 TB NVMe | Runs the worker VMs |
+| kvm2 | AMD Ryzen 5 7640HS (12 threads) | 32 GB | ~1 TB NVMe | Runs the control plane VM |
 
-### SSH config
+## Network
 
-Ansible connects using the host aliases `kvm1` and `kvm2`. Add these to
-`~/.ssh/config` on the control machine:
+Both mini PCs are too far from the router for a cable, so they're on Wi-Fi only. Bridging VMs onto a Wi-Fi network doesn't work well, so I couldn't put the VMs directly on my home network.
 
-```
-Host kvm1
-    HostName 192.168.18.201
-    User ansible
-    IdentityFile ~/.ssh/id_ed25519
-    IdentitiesOnly yes
+Instead, each host has its own routed libvirt network:
 
-Host kvm2
-    HostName 192.168.18.202
-    User ansible
-    IdentityFile ~/.ssh/id_ed25519
-    IdentitiesOnly yes
-```
+| Host | VM subnet | VMs |
+|---|---|---|
+| kvm1 | 10.10.1.0/24 | worker1, worker2 |
+| kvm2 | 10.10.2.0/24 | cp1 |
 
-### Quick start
+My ISP router doesn't let me add static routes, so the hosts route to each other's VM subnets directly. firewalld on the hosts handles forwarding and NAT, and acts as the security boundary for the VMs.
 
-Run everything from the repository root, so Ansible picks up `ansible.cfg`:
-
-```bash
-git clone https://github.com/KatlehoLephallo/kubernetes-homelab.git
-cd kubernetes-homelab
-
-ansible --version          # "config file" should point at this repo's ansible.cfg
-ansible-inventory --graph  # shows the hypervisors and k8s_nodes groups
-ansible hypervisors -m ping
-ansible-playbook ansible/playbooks/verify.yml
+```mermaid
+flowchart LR
+    router[Home router]
+    subgraph kvm1
+        w1[worker1]
+        w2[worker2]
+    end
+    subgraph kvm2
+        cp1[cp1]
+    end
+    router -- Wi-Fi --- kvm1
+    router -- Wi-Fi --- kvm2
+    kvm1 <-- static routes --> kvm2
 ```
 
-`verify.yml` is the smoke test. It checks SSH connectivity and confirms that
-privilege escalation reaches root. Run it after any host change.
+The full IP plan is in [network.md](docs/network.md).
 
-### Repository layout
+## Cluster
+
+- **Nodes:** Fedora cloud images, created with Ansible and set up on first boot with cloud-init.
+- **Installer:** kubeadm. I wanted to see each step of building a cluster, not have a tool hide it.
+- **Container runtime:** CRI-O. It's the runtime OpenShift uses, and I work with OpenShift, so running it myself helps me understand what's underneath the platform I support.
+- **Pod network:** Calico in VXLAN CrossSubnet mode, installed with Helm. My nodes are on two different subnets, and this mode only wraps traffic in VXLAN when it crosses between them.
+- **Control plane:** no workloads run on the control plane node.
+- **Versions:** Kubernetes and CRI-O come from Fedora's own packages and are pinned, so they only change when I decide to upgrade.
+
+## Automation
+
+Ansible runs from my MacBook, the control machine. Playbooks are split by what they target (the hypervisors or the cluster nodes), and each playbook does one job, so I can run, test and fix them one at a time.
 
 ```
-ansible.cfg                 # project config (inventory path, become settings)
-.ansible-lint               # lint config, production profile
+ansible.cfg
 ansible/
-  inventory/
-    hosts.ini               # host and group names only
-    group_vars/             # shared settings and cluster-wide IP ranges
-    host_vars/              # per-host addresses and subnets
-  playbooks/                # entry-point playbooks
-  roles/                    # reusable roles
+├── inventory/
+├── collections/
+└── playbooks/
+    ├── hypervisors/
+    └── cluster-nodes/
+docs/
+└── runbooks/
 ```
 
-All addresses come from `group_vars` and `host_vars`, which mirror the
-[network plan](<docs/network.md>). Nothing is hardcoded in playbooks or roles.
+## Documentation
 
-### Linting
+- [Runbooks for the hypervisors](docs/runbooks/hypervisors/)
+- [Runbooks for the cluster nodes](docs/runbooks/cluster-nodes/)
+- [Network and IP plan](docs/network.md)
 
-```bash
-ansible-lint
-```
+## Roadmap
 
-The repo uses the `production` profile. Note that ansible-lint only checks files
-tracked by git.
+**Done**
+
+- [x] Hypervisors, routed VM networks and firewall rules
+- [x] Cluster VMs created with Ansible and cloud-init
+- [x] Node preparation: kernel settings, CRI-O and Kubernetes packages
+- [x] Control plane bootstrapped with kubeadm
+- [x] Calico pod network
+- [x] Worker nodes joined
+
+**Next**
+
+- [ ] Cluster add-ons: metrics-server, storage, ingress
+- [ ] GitOps with Argo CD
+- [ ] CI for the Ansible code
+- [ ] Monitoring with Prometheus and Grafana
+
+**Not decided yet**
+
+- Storage provisioner
+- Ingress controller
+- How secrets are managed
