@@ -4,9 +4,9 @@ This repo contains the configuration and documentation for my Kubernetes homelab
 
 ## Why I built this
 
-I work in Linux operations, and before that I spent time supporting developers on Kubernetes and OpenShift. I've used clusters a lot, but I wanted to understand what's underneath them: how the nodes are prepared, how the control plane starts, and how pods get their network.
+I work in Linux operations, and before that I spent time supporting developers on Kubernetes and OpenShift. I've worked with clusters day to day, but I wanted to understand what's underneath them: how the nodes are prepared, how the control plane starts, and how pods get their network.
 
-So I'm building a cluster from scratch, the hard way, on my own hardware. The homelab is where I can build things, break them, and rebuild them without worrying about anyone else's systems.
+So I'm building a cluster from scratch, on my own hardware. The homelab is where I can build things, break them, and rebuild them without worrying about anyone else's systems.
 
 ## Principles
 
@@ -102,7 +102,6 @@ docs/
 - [ ] GitOps with Argo CD
 - [ ] CI for the Ansible code
 - [ ] Monitoring with Prometheus and Grafana
-- [ ] Cluster upgrade
 
 **Not decided yet**
 
