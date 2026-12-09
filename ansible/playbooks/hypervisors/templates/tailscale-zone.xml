@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- {{ ansible_managed }} -->
+<zone>
+  <short>tailscale</short>
+  <description>Tailnet traffic on tailscale0. No access to the host; forwarding to this host's VM subnet comes from libvirt's libvirt-routed-in policy.</description>
+  <interface name="tailscale0"/>
+</zone>

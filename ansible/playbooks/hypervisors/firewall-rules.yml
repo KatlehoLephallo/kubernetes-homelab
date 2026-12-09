@@ -1,12 +1,21 @@
 ---
-- name: Configure selective NAT for VM subnets
+- name: Configure firewalld on the hypervisors
   hosts: hypervisors
 
   tasks:
     - name: Deploy k8s-vm-nat firewalld policy
       ansible.builtin.template:
-        src: k8s-vm-nat.xml.j2
+        src: k8s-vm-nat.xml
         dest: /etc/firewalld/policies/k8s-vm-nat.xml
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload firewalld
+
+    - name: Deploy tailscale firewalld zone
+      ansible.builtin.template:
+        src: tailscale-zone.xml
+        dest: /etc/firewalld/zones/tailscale.xml
         owner: root
         group: root
         mode: "0644"
