@@ -1,0 +1,54 @@
+---
+- name: Install Tailscale and advertise each host's VM subnet
+  hosts: hypervisors
+
+  tasks:
+    - name: Add the Tailscale package repo
+      ansible.builtin.get_url:
+        url: https://pkgs.tailscale.com/stable/fedora/tailscale.repo
+        dest: /etc/yum.repos.d/tailscale.repo
+        mode: "0644"
+
+    - name: Install Tailscale
+      ansible.builtin.command: dnf install -y tailscale
+      args:
+        creates: /usr/sbin/tailscaled
+
+    - name: Enable and start tailscaled
+      ansible.builtin.systemd_service:
+        name: tailscaled
+        enabled: true
+        state: started
+
+    - name: Check the Tailscale login state
+      ansible.builtin.command: tailscale status --json
+      register: ts_status
+      changed_when: false
+      failed_when: false
+
+    - name: Stop if the host is not logged in to the tailnet
+      ansible.builtin.assert:
+        that:
+          - ts_status.stdout is search('BackendState')
+          - (ts_status.stdout | from_json).BackendState == "Running"
+        fail_msg: >-
+          {{ inventory_hostname }} is not logged in to the tailnet.
+          Log it in by hand with 'sudo tailscale up', then run this playbook again.
+        quiet: true
+
+    - name: Read the current Tailscale settings
+      ansible.builtin.command: tailscale debug prefs
+      register: ts_prefs_raw
+      changed_when: false
+
+    - name: Advertise this hosts VM subnet and keep accepting routes off
+      ansible.builtin.command: >-
+        tailscale set
+        --advertise-routes={{ vm_subnet }}
+        --accept-routes=false
+      changed_when: true
+      vars:
+        ts_prefs: "{{ ts_prefs_raw.stdout | from_json }}"
+      when: >-
+        (ts_prefs.AdvertiseRoutes | default([], true)) != [vm_subnet]
+        or (ts_prefs.RouteAll | default(false))
