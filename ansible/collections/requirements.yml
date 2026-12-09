@@ -2,3 +2,5 @@ collections:
   - name: community.libvirt
   - name: ansible.posix
   - name: community.general
+  - name: kubernetes.core
+    version: ">=6.5.0"

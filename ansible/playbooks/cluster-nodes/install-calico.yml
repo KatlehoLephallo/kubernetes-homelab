@@ -1,0 +1,97 @@
+---
+- name: Prepare nodes for Calico
+  hosts: nodes
+
+  tasks:
+    - name: Stop NetworkManager from managing Calico Interfaces
+      ansible.builtin.copy:
+        src: calico-networkmanager.conf
+        dest: /etc/NetworkManager/conf.d/calico.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload NetworkManager
+
+  handlers:
+    - name: Reload NetworkManager
+      ansible.builtin.systemd_service:
+        name: NetworkManager
+        state: reloaded
+
+- name: Install Calico
+  hosts: control_plane
+  environment:
+    KUBECONFIG: /etc/kubernetes/admin.conf
+
+
+  tasks:
+    - name: Install helm
+      ansible.builtin.command: dnf install -y helm
+      args:
+        creates: /usr/bin/helm
+
+    - name: Create folder for Calico manifest
+      ansible.builtin.file:
+        path: /root/calico
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+
+    - name: Render Calico CRDs from the chart
+      ansible.builtin.command:
+        argv:
+          - helm
+          - template
+          - calico-crds
+          - projectcalico.org.v3
+          - --repo
+          - https://docs.tigera.io/calico/charts
+          - --version
+          - "{{ calico_version }}"
+          - --api-versions
+          - admissionregistration.k8s.io/v1/MutatingAdmissionPolicy
+      register: calico_crds
+      changed_when: false
+
+    - name: Save rendered Calico CRDs
+      ansible.builtin.copy:
+        content: "{{ calico_crds.stdout | from_yaml_all | select | selectattr('kind', 'equalto', 'CustomResourceDefinition') | map('to_nice_yaml') | join('---\n') }}"      # yamllint disable-line rule:line-length
+        dest: /root/calico/calico-crds.yaml
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Check whether Calico CRDs need applying
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - diff
+          - --server-side
+          - -f
+          - /root/calico/calico-crds.yaml
+      register: calico_crds_diff
+      changed_when: false
+      failed_when: calico_crds_diff.rc > 1
+
+    - name: Apply Calico CRDs
+      ansible.builtin.command:
+        argv:
+          - kubectl
+          - apply
+          - --server-side
+          - -f
+          - /root/calico/calico-crds.yaml
+      when: calico_crds_diff.rc == 1
+      changed_when: true
+
+    - name: Install tigera-operator
+      kubernetes.core.helm:
+        name: calico
+        chart_ref: tigera-operator
+        chart_repo_url: https://docs.tigera.io/calico/charts
+        chart_version: "{{ calico_version }}"
+        release_namespace: tigera-operator
+        create_namespace: true
+        values: "{{ lookup('ansible.builtin.template', 'calico-values.yml.j2') | from_yaml }}"
+        wait: true

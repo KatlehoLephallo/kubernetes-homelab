@@ -28,3 +28,5 @@ packages:
 
 runcmd:
   - systemctl enable --now chronyd
+  - python3.14 -m ensurepip
+  - python3.14 -m pip install --root-user-action=ignore PyYAML

@@ -1,6 +1,8 @@
 # Kubernetes Homelab
 
-This repo contains the configuration and documentation for my Kubernetes homelab: two mini PCs running KVM, three virtual machines, and a cluster built with kubeadm. Everything is provisioned with Ansible.
+This repo contains all of the configuration and documentation for my Kubernetes homelab.
+
+The step-by-step procedures live in the [runbooks](docs/runbooks/). This page explains what I built and why.
 
 ## Why I built this
 
@@ -10,14 +12,16 @@ So I'm building a cluster from scratch, on my own hardware. The homelab is where
 
 ## Principles
 
-- Where it makes sense, I choose the tools I use at work, so the homelab makes me a better engineer there too.
-- Everything running in the cluster will be deployed through GitOps.
-- I aim to follow best practices in Ansible, deployment and security.
-- The goal is that the whole lab can be rebuilt from this repo, with no hand steps.
+I have a few principles that guide the choices I make for this homelab.
+
+- Where it makes sense, I choose the tools I use at work, so the homelab makes me a better engineer there too
+- Everything running in the cluster will be deployed through GitOps
+- I aim to follow best practices in Ansible, deployment and security
+- The goal is that the whole lab can be rebuilt from this repo, with no hand steps
 
 ## Hardware
 
-Two mini PCs, both running Fedora with KVM and libvirt.
+I run everything on two mini PCs with KVM and libvirt on Fedora. The cluster itself runs in virtual machines on top of them. This lets me tear the whole cluster down and rebuild it without touching the hardware.
 
 | Host | CPU | Memory | Disk | Role |
 |---|---|---|---|---|
@@ -26,46 +30,31 @@ Two mini PCs, both running Fedora with KVM and libvirt.
 
 ## Network
 
-Both mini PCs are too far from the router for a cable, so they're on Wi-Fi only. Bridging VMs onto a Wi-Fi network doesn't work well, so I couldn't put the VMs directly on my home network.
+This is the part that taught me the most before Kubernetes was even installed.
 
-Instead, each host has its own routed libvirt network:
+My plan was to put the VMs straight onto my home network with a bridge. But the mini PCs are too far from the router for a cable, so they're on Wi-Fi only, and bridging VMs over Wi-Fi doesn't work well. My ISP's router also doesn't let me add static routes.
 
-| Host | VM subnet | VMs |
-|---|---|---|
-| kvm1 | 10.10.1.0/24 | worker1, worker2 |
-| kvm2 | 10.10.2.0/24 | cp1 |
-
-My ISP router doesn't let me add static routes, so the hosts route to each other's VM subnets directly. firewalld on the hosts handles forwarding and NAT, and acts as the security boundary for the VMs.
-
-```mermaid
-flowchart LR
-    router[Home router]
-    subgraph kvm1
-        w1[worker1]
-        w2[worker2]
-    end
-    subgraph kvm2
-        cp1[cp1]
-    end
-    router -- Wi-Fi --- kvm1
-    router -- Wi-Fi --- kvm2
-    kvm1 <-- static routes --> kvm2
-```
+So each host got its own routed network instead: 10.10.1.0/24 on kvm1 and 10.10.2.0/24 on kvm2. The two hosts route to each other's VM subnets directly, and firewalld on each host handles forwarding and NAT. That makes the hosts the security boundary for the VMs.
 
 The full IP plan is in [network.md](docs/network.md).
 
-## Cluster
+## Cluster Provisioning
 
-- **Nodes:** Fedora cloud images, created with Ansible and set up on first boot with cloud-init.
-- **Installer:** kubeadm. I wanted to see each step of building a cluster, not have a tool hide it.
-- **Container runtime:** CRI-O. It's the runtime OpenShift uses, and I work with OpenShift, so running it myself helps me understand what's underneath the platform I support.
-- **Pod network:** Calico in VXLAN CrossSubnet mode, installed with Helm. My nodes are on two different subnets, and this mode only wraps traffic in VXLAN when it crosses between them.
-- **Control plane:** no workloads run on the control plane node.
-- **Versions:** Kubernetes and CRI-O come from Fedora's own packages and are pinned, so they only change when I decide to upgrade.
+The VMs are built from a Fedora cloud image with Ansible and cloud-init. For a while I thought about learning Terraform for this part, but I went with Ansible as it is what I use at work. Terraform is still on my list.
+
+I build the cluster with kubeadm, because I wanted to see every step instead of having a tool do it for me.
+
+For the container runtime I chose CRI-O. It's the runtime OpenShift uses, and I work with OpenShift, so running it myself helps me understand the platform I support.
+
+I first installed Kubernetes and CRI-O from their upstream repos. Then I found that Fedora ships its own versioned packages, so I switched to those and pinned them. They're excluded from normal updates, so they only change when I upgrade them on purpose.
+
+For the pod network I use Calico in VXLAN CrossSubnet mode, installed with Helm. My nodes are on two different subnets, and this mode only wraps traffic in VXLAN when it crosses between them.
+
+No workloads run on the control plane.
 
 ## Automation
 
-Ansible runs from my MacBook, the control machine. Playbooks are split by what they target (the hypervisors or the cluster nodes), and each playbook does one job, so I can run, test and fix them one at a time.
+Everything is driven by Ansible from my MacBook (control machine). I split the playbooks by what they target (the hypervisors or the cluster nodes), and each one does one job. That way I can run, test and fix them one at a time. When they start to grow, I'll turn them into roles.
 
 ```
 ansible.cfg
@@ -77,34 +66,18 @@ ansible/
     └── cluster-nodes/
 docs/
 └── runbooks/
+    ├── hypervisors/
+    └── cluster-nodes/
 ```
-
-## Documentation
-
-- [Runbooks for the hypervisors](docs/runbooks/hypervisors/)
-- [Runbooks for the cluster nodes](docs/runbooks/cluster-nodes/)
-- [Network and IP plan](docs/network.md)
 
 ## Roadmap
 
-**Done**
+The cluster is up, with all three nodes `Ready`. Here's what's next:
 
-- [x] Hypervisors, routed VM networks and firewall rules
-- [x] Cluster VMs created with Ansible and cloud-init
-- [x] Node preparation: kernel settings, CRI-O and Kubernetes packages
-- [x] Control plane bootstrapped with kubeadm
-- [x] Calico pod network
-- [x] Worker nodes joined
-
-**Next**
-
-- [ ] Cluster add-ons: metrics-server, storage, ingress
+- [ ] Access the cluster from the control machine using tailscale
+- [ ] Cluster add-ons: metrics-server, storage and ingress
 - [ ] GitOps with Argo CD
 - [ ] CI for the Ansible code
 - [ ] Monitoring with Prometheus and Grafana
 
-**Not decided yet**
-
-- Storage provisioner
-- Ingress controller
-- How secrets are managed
+Some decisions are still open: which storage provisioner and ingress controller to use, and how to manage secrets. They'll get their own sections here once I've made them.
