@@ -74,7 +74,7 @@ docs/
 
 The cluster is up, with all three nodes `Ready`. Here's what's next:
 
-- [ ] Access the cluster from the control machine
+- [ ] Access the cluster from the control machine using tailscale
 - [ ] Cluster add-ons: metrics-server, storage and ingress
 - [ ] GitOps with Argo CD
 - [ ] CI for the Ansible code
